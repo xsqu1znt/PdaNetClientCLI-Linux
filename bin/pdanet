@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
+if (( EUID == 0 )) && [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+fi
+
+readonly PDANET_SELF="$(readlink -f -- "${BASH_SOURCE[0]}")"
 readonly PDANET_PROXY_HOST="${PDANET_PROXY_HOST:-192.168.49.1}"
 readonly PDANET_PROXY_PORT="${PDANET_PROXY_PORT:-8000}"
 readonly PDANET_REDSOCKS_PORT="${PDANET_REDSOCKS_PORT:-12345}"
@@ -11,7 +16,11 @@ readonly PDANET_IFACE_FILE="$PDANET_STATE_DIR/interface"
 readonly REDSOCKS_SERVICE="pdanet-redsocks.service"
 readonly DNS_SERVICE="pdanet-dnscrypt.service"
 readonly USB_DNS_SERVICE="pdanet-usb-dnscrypt.service"
-readonly PDANET_USB_HELPER="${PDANET_USB_HELPER:-$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/../libexec/pdanet-usb-helper}"
+if (( EUID == 0 )); then
+  readonly PDANET_USB_HELPER="$(dirname -- "$PDANET_SELF")/../libexec/pdanet-usb-helper"
+else
+  readonly PDANET_USB_HELPER="${PDANET_USB_HELPER:-$(dirname -- "$PDANET_SELF")/../libexec/pdanet-usb-helper}"
+fi
 readonly PDANET_USB_STATE_DIR="/run/pdanet-usb"
 readonly PDANET_USB_IFACE="${PDANET_USB_IFACE:-pdanet0}"
 readonly PDANET_USB_ADDRESS="10.1.19.2/24"
@@ -87,7 +96,7 @@ EOF
 
 require_root() {
   if (( EUID != 0 )); then
-    exec sudo -- "$0" "$@"
+    exec sudo -- "$PDANET_SELF" "$@"
   fi
 }
 
@@ -634,11 +643,33 @@ usb_start_impl() {
   timeout 15 resolvectl query example.com >/dev/null || return
 }
 
+usb_validate_serial() {
+  local serial="$1"
+  local pattern='^[]A-Za-z0-9._:@[-]{1,128}$'
+  [[ -n "$serial" && "$serial" != -* && "$serial" =~ $pattern ]] \
+    || die "Invalid ADB device serial: $serial"
+}
+
 usb_turn_on() {
-  local serial
-  serial="$(usb_select_serial "${1:-}")" || return
+  local serial=""
+  if (( $# == 2 )) && [[ "$1" == "--serial" ]]; then
+    serial="$2"
+    usb_validate_serial "$serial"
+    if (( EUID != 0 )); then
+      need_cmd adb
+      adb -s "$serial" get-state 2>/dev/null | grep -qx device \
+        || die "ADB device is not available or authorized: $serial"
+    fi
+  elif (( $# <= 1 )); then
+    serial="$(usb_select_serial "${1:-}")" || return
+    usb_validate_serial "$serial"
+  else
+    usage >&2
+    exit 2
+  fi
+
   if (( EUID != 0 )); then
-    exec sudo -- env PDANET_ADB_SERIAL="$serial" "$0" usb on
+    exec sudo -- "$PDANET_SELF" usb on --serial "$serial"
   fi
 
   [[ -x "$PDANET_USB_HELPER" ]] \
@@ -800,13 +831,28 @@ usb_show_logs() {
 
 usb_main() {
   case "${1:-on}" in
-    on|start) usb_turn_on "${2:-}" ;;
-    off|stop) usb_turn_off ;;
-    status) usb_show_status ;;
-    test) usb_run_test "${2:-}" ;;
-    logs) usb_show_logs "${2:-80}" ;;
+    on|start)
+      shift || true
+      usb_turn_on "$@"
+      ;;
+    off|stop)
+      (( $# <= 1 )) || { usage >&2; exit 2; }
+      usb_turn_off
+      ;;
+    status)
+      (( $# <= 1 )) || { usage >&2; exit 2; }
+      usb_show_status
+      ;;
+    test)
+      (( $# <= 2 )) || { usage >&2; exit 2; }
+      usb_run_test "${2:-}"
+      ;;
+    logs)
+      (( $# <= 2 )) || { usage >&2; exit 2; }
+      usb_show_logs "${2:-80}"
+      ;;
     *)
-      if [[ "$1" =~ ^[0-9]+$ && -z "${2:-}" ]]; then
+      if [[ "$1" =~ ^[0-9]+$ && $# -eq 1 ]]; then
         usb_turn_on "$1"
       else
         usage >&2
@@ -818,18 +864,40 @@ usb_main() {
 
 main() {
   case "${1:-help}" in
-    on) turn_on ;;
-    off) turn_off ;;
+    on)
+      (( $# == 1 )) || { usage >&2; exit 2; }
+      turn_on
+      ;;
+    off)
+      (( $# == 1 )) || { usage >&2; exit 2; }
+      turn_off
+      ;;
     restart)
+      (( $# == 1 )) || { usage >&2; exit 2; }
       require_root restart
       turn_off
       turn_on
       ;;
-    status) show_status ;;
-    test) run_test ;;
-    speedtest|speed) run_speedtest ;;
-    logs) show_logs "${2:-50}" ;;
-    usb) usb_main "${2:-on}" "${3:-}" ;;
+    status)
+      (( $# == 1 )) || { usage >&2; exit 2; }
+      show_status
+      ;;
+    test)
+      (( $# == 1 )) || { usage >&2; exit 2; }
+      run_test
+      ;;
+    speedtest|speed)
+      (( $# == 1 )) || { usage >&2; exit 2; }
+      run_speedtest
+      ;;
+    logs)
+      (( $# <= 2 )) || { usage >&2; exit 2; }
+      show_logs "${2:-50}"
+      ;;
+    usb)
+      shift
+      usb_main "$@"
+      ;;
     help|-h|--help) usage ;;
     *)
       usage >&2

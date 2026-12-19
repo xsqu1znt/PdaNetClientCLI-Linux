@@ -37,14 +37,38 @@ grep -qE '0: emulator-5554 device.*model:Emulator' "$tmp_dir/out"
 grep -qE '1: phone device.*model:Pixel' "$tmp_dir/out"
 if run_selection 2 > "$tmp_dir/out" 2>&1; then exit 1; fi
 grep -qE 'Device index 2 is not available' "$tmp_dir/out"
-[[ "$(bash -c 'source <(sed "$ d" "$1"); usb_turn_on() { printf "on:%s" "$1"; }; usb_run_test() { printf "test:%s" "$1"; }; usb_main "$2" "${3:-}"' _ "$project_dir/bin/pdanet" 1)" == on:1 ]]
-[[ "$(bash -c 'source <(sed "$ d" "$1"); usb_run_test() { printf "test:%s" "$1"; }; usb_main "$2" "$3"' _ "$project_dir/bin/pdanet" test 1)" == test:1 ]]
+[[ "$(bash -c 'source <(sed "$ d" "$1"); usb_turn_on() { printf "on:%s" "$1"; }; usb_run_test() { printf "test:%s" "$1"; }; shift; usb_main "$@"' _ "$project_dir/bin/pdanet" 1)" == on:1 ]]
+[[ "$(bash -c 'source <(sed "$ d" "$1"); usb_run_test() { printf "test:%s" "$1"; }; shift; usb_main "$@"' _ "$project_dir/bin/pdanet" test 1)" == test:1 ]]
 export TEST_DEVICES=$'phone\tdevice model:Pixel'
 [[ "$(run_selection)" == phone ]]
 export TEST_DEVICES=$'emulator-5554\tdevice model:Emulator\nphone\tdevice model:Pixel'
 if (( EUID != 0 )); then
+  resolved_pdanet="$(readlink -f -- "$project_dir/bin/pdanet")"
+  expected_usb_args="$(printf '%s\n' -- "$resolved_pdanet" usb on --serial phone)"
+
   "$project_dir/bin/pdanet" usb 1
-  grep -qxE 'PDANET_ADB_SERIAL=phone' "$TEST_SUDO_ARGS"
-  grep -qxE 'on' "$TEST_SUDO_ARGS"
+  [[ "$(cat "$TEST_SUDO_ARGS")" == "$expected_usb_args" ]]
+
+  rm -f -- "$TEST_SUDO_ARGS"
+  "$project_dir/bin/pdanet" usb on --serial phone
+  [[ "$(cat "$TEST_SUDO_ARGS")" == "$expected_usb_args" ]]
+
+  rm -f -- "$TEST_SUDO_ARGS"
+  "$project_dir/bin/pdanet" on
+  [[ "$(cat "$TEST_SUDO_ARGS")" == "$(printf '%s\n' -- "$resolved_pdanet" on)" ]]
+
+  rm -f -- "$TEST_SUDO_ARGS"
+  if "$project_dir/bin/pdanet" on extra > "$tmp_dir/out" 2>&1; then exit 1; fi
+  [[ ! -e "$TEST_SUDO_ARGS" ]]
+
+  if "$project_dir/bin/pdanet" usb on --serial -bad > "$tmp_dir/out" 2>&1; then exit 1; fi
+  [[ ! -e "$TEST_SUDO_ARGS" ]]
+
+  if "$project_dir/bin/pdanet" usb on --serial 'bad;id' > "$tmp_dir/out" 2>&1; then exit 1; fi
+  [[ ! -e "$TEST_SUDO_ARGS" ]]
+
+  if "$project_dir/bin/pdanet" usb on --serial phone extra > "$tmp_dir/out" 2>&1; then exit 1; fi
+  [[ ! -e "$TEST_SUDO_ARGS" ]]
 fi
+bash -c 'source <(sed "$ d" "$1"); usb_validate_serial "192.168.1.5:5555"; usb_validate_serial "[::1]:5555"; usb_validate_serial "adb-1234._adb-tls-connect._tcp"' _ "$project_dir/bin/pdanet"
 printf 'USB selection tests passed.\n'

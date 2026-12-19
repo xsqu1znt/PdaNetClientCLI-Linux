@@ -16,11 +16,14 @@ Run:
 The installer:
 
 - installs the required packages with DNF, APT, or Pacman;
-- installs `pdanet` to `~/.local/bin`;
-- installs the USB tunnel helper to `~/.local/libexec`;
+- installs root-owned `pdanet` to `/usr/local/bin` and the USB tunnel helper to
+  `/usr/local/libexec`;
 - installs nftables, redsocks, dnscrypt-proxy, and systemd configuration
   under `/etc`;
-- uses PolicyKit (`pkexec`) for privileged operations;
+- configures a scoped `/etc/sudoers.d/pdanet` rule (validated with `visudo`) so
+  `pdanet` can toggle Wi-Fi and USB modes without prompting for your password
+  every time (pass `--no-passwordless` to skip this);
+- uses `sudo` (or runs directly as root) for privileged installation steps;
 - validates the CLI and USB protocol codec.
 
 The systemd services are installed but are not enabled at boot. The CLI
@@ -31,20 +34,21 @@ starts and stops them as needed.
 The installer checks the native package database and installs only missing
 packages. The exact package names are:
 
-| Distribution          | Packages                                                                                                                       |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| Fedora / DNF          | `android-tools bash coreutils curl dnscrypt-proxy gawk glibc grep iproute nftables polkit python3 redsocks systemd util-linux` |
-| Debian / Ubuntu / APT | `adb bash coreutils curl dnscrypt-proxy gawk grep iproute2 libc-bin nftables policykit-1 python3 redsocks systemd util-linux`  |
-| Arch / Pacman         | `android-tools bash coreutils curl dnscrypt-proxy gawk glibc grep iproute2 nftables polkit python redsocks systemd util-linux` |
+| Distribution                      | Packages                                                                                                                   |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| Fedora / DNF                      | `android-tools bash coreutils curl dnscrypt-proxy gawk glibc grep iproute nftables python3 redsocks sudo systemd util-linux` |
+| Debian / Ubuntu / Linux Mint / APT | `adb bash coreutils curl dnscrypt-proxy gawk grep iproute2 libc-bin nftables python3 redsocks sudo systemd util-linux`     |
+| Arch / Pacman                     | `android-tools bash coreutils curl dnscrypt-proxy gawk glibc grep iproute2 nftables python redsocks sudo systemd util-linux` |
 
 The main components are ADB for the USB transport, Python for the USB
 tunnel helper, iproute and nftables for routing, redsocks for Wi-Fi proxy
 mode, dnscrypt-proxy for encrypted DNS in both modes, systemd/resolvectl for
-service and DNS management, and PolicyKit for privileged installation. Curl and the
+service and DNS management, and `sudo` for privileged operations. Curl and the
 standard shell utilities are used for connection checks and lifecycle
 management.
 
-For development-only installation without package or system changes:
+For development-only user-local installation (`~/.local`) without package or
+system changes:
 
 ```bash
 ./install.sh --skip-packages --skip-system
